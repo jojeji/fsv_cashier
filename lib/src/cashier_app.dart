@@ -10,6 +10,7 @@ import 'package:flutter_iconpicker/flutter_iconpicker.dart';
 import 'package:flutter_iconpicker/Models/configuration.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'material_icons_pack.dart' as material_icons_pack;
 
@@ -19,11 +20,15 @@ const String _projectsStorageKey = 'cashier.projects.v1';
 const String _activeProjectStorageKey = 'cashier.active_project.v1';
 const String _exportRootKey = 'cashier.layout.export';
 const int _exportVersion = 2;
+const String _appVersion = '1.0';
+const String _fsvWebsite = 'https://www.fsv-mohlsdorf.de/';
 
 enum _HeaderMenuAction {
   selectProject,
   createProject,
   showAnalysis,
+  showBookingLog,
+  showAbout,
   exportActions,
   importActions,
   resetApp,
@@ -879,6 +884,151 @@ class _CashierHomePageState extends State<CashierHomePage>
     );
   }
 
+  Future<void> _showBookingLog() async {
+    final project = _activeProject;
+    if (project == null) {
+      return;
+    }
+
+    final bookingId = await showDialog<String>(
+      context: context,
+      builder: (BuildContext context) {
+        final bookings = project.bookings.reversed.toList(growable: false);
+        return AlertDialog(
+          title: Text('Buchungslog · ${project.name}'),
+          content: SizedBox(
+            width: 560,
+            height: math.min(460, MediaQuery.of(context).size.height * 0.62),
+            child: bookings.isEmpty
+                ? const Center(child: Text('Noch keine Buchungen.'))
+                : ListView.separated(
+                    itemCount: bookings.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (BuildContext context, int index) {
+                      final booking = bookings[index];
+                      final labels = booking.entries
+                          .map((SessionEntry entry) => entry.label)
+                          .join(' · ');
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          '${_formatBookingTime(booking.createdAt)} · ${formatMoney(booking.totalCents)}',
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        subtitle: Text(
+                          labels,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: IconButton(
+                          tooltip: 'Buchung löschen',
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          onPressed: () => Navigator.of(context).pop(booking.id),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Schließen'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (bookingId == null || !mounted) {
+      return;
+    }
+    final booking = project.bookings.firstWhere(
+      (CashierBooking item) => item.id == bookingId,
+    );
+    final shouldDelete = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('Buchung löschen?'),
+          content: Text(
+            'Die Buchung vom ${_formatBookingTime(booking.createdAt)} mit ${formatMoney(booking.totalCents)} wird vollständig aus der Veranstaltung entfernt.',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Löschen'),
+            ),
+          ],
+        );
+      },
+    );
+    if (shouldDelete != true) {
+      return;
+    }
+
+    setState(() {
+      _projects = _projects
+          .map(
+            (CashierProject item) => item.id == project.id
+                ? CashierProject(
+                    id: item.id,
+                    name: item.name,
+                    createdAt: item.createdAt,
+                    bookings: item.bookings
+                        .where((CashierBooking item) => item.id != bookingId)
+                        .toList(),
+                  )
+                : item,
+          )
+          .toList();
+    });
+    await _saveProjects();
+  }
+
+  Future<void> _showAbout() async {
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('Über FSV Bierwagen'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('Gebaut für den FSV Mohlsdorf e.V.'),
+              SizedBox(height: 12),
+              Text('Von Joey „Pferdelunge“ Lauterbach'),
+              SizedBox(height: 12),
+              Text('Version $_appVersion'),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton.icon(
+              onPressed: () => launchUrl(Uri.parse(_fsvWebsite)),
+              icon: const Icon(Icons.open_in_new_rounded),
+              label: const Text('fsv-mohlsdorf.de'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Schließen'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  String _formatBookingTime(DateTime time) {
+    final local = time.toLocal();
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$hour:$minute Uhr';
+  }
+
   Future<void> _resetApp() async {
     final shouldReset = await showDialog<bool>(
       context: context,
@@ -1713,6 +1863,12 @@ class _CashierHomePageState extends State<CashierHomePage>
                 case _HeaderMenuAction.showAnalysis:
                   _showAnalysis();
                   break;
+                case _HeaderMenuAction.showBookingLog:
+                  _showBookingLog();
+                  break;
+                case _HeaderMenuAction.showAbout:
+                  _showAbout();
+                  break;
                 case _HeaderMenuAction.exportActions:
                   _showExportDialog();
                   break;
@@ -1738,6 +1894,10 @@ class _CashierHomePageState extends State<CashierHomePage>
                     value: _HeaderMenuAction.showAnalysis,
                     child: Text('Auswertung'),
                   ),
+                  PopupMenuItem<_HeaderMenuAction>(
+                    value: _HeaderMenuAction.showBookingLog,
+                    child: Text('Buchungslog'),
+                  ),
                   PopupMenuDivider(),
                   PopupMenuItem<_HeaderMenuAction>(
                     value: _HeaderMenuAction.exportActions,
@@ -1751,6 +1911,11 @@ class _CashierHomePageState extends State<CashierHomePage>
                   PopupMenuItem<_HeaderMenuAction>(
                     value: _HeaderMenuAction.resetApp,
                     child: Text('App zurücksetzen'),
+                  ),
+                  PopupMenuDivider(),
+                  PopupMenuItem<_HeaderMenuAction>(
+                    value: _HeaderMenuAction.showAbout,
+                    child: Text('Über'),
                   ),
                 ],
           ),
