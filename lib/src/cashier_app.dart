@@ -15,10 +15,19 @@ import 'material_icons_pack.dart' as material_icons_pack;
 
 const String _layoutStorageKey = 'cashier.layout.v2';
 const String _legacyActionsStorageKey = 'cashier.quick_actions.v1';
+const String _projectsStorageKey = 'cashier.projects.v1';
+const String _activeProjectStorageKey = 'cashier.active_project.v1';
 const String _exportRootKey = 'cashier.layout.export';
 const int _exportVersion = 2;
 
-enum _HeaderMenuAction { exportActions, importActions }
+enum _HeaderMenuAction {
+  selectProject,
+  createProject,
+  showAnalysis,
+  exportActions,
+  importActions,
+  resetApp,
+}
 
 class _ButtonColorPreset {
   const _ButtonColorPreset({
@@ -415,6 +424,8 @@ class _CashierHomePageState extends State<CashierHomePage>
       <_EntryFlightController>[];
   List<QuickAction> _actions = <QuickAction>[];
   List<QuickActionTab> _tabs = <QuickActionTab>[_defaultTab()];
+  List<CashierProject> _projects = <CashierProject>[];
+  String? _activeProjectId;
   bool _isEditMode = false;
   bool _isLoading = true;
   int? _draggingActionIndex;
@@ -441,6 +452,8 @@ class _CashierHomePageState extends State<CashierHomePage>
     final prefs = await SharedPreferences.getInstance();
     final stored = prefs.getString(_layoutStorageKey);
     final legacyStored = prefs.getString(_legacyActionsStorageKey);
+    final projectsStored = prefs.getString(_projectsStorageKey);
+    final activeProjectId = prefs.getString(_activeProjectStorageKey);
 
     CashierLayoutSnapshot snapshot;
     if (stored != null && stored.isNotEmpty) {
@@ -480,6 +493,26 @@ class _CashierHomePageState extends State<CashierHomePage>
     _actions = snapshot.actions
         .map((QuickAction action) => _normalizeActionTab(action))
         .toList();
+
+    if (projectsStored != null && projectsStored.isNotEmpty) {
+      try {
+        final decodedProjects = jsonDecode(projectsStored) as List<dynamic>;
+        _projects = decodedProjects
+            .map(
+              (dynamic item) => CashierProject.fromJson(
+                Map<String, dynamic>.from(item as Map),
+              ),
+            )
+            .toList();
+      } on Object {
+        _projects = <CashierProject>[];
+      }
+    }
+    _activeProjectId = _projects.any(
+      (CashierProject project) => project.id == activeProjectId,
+    )
+        ? activeProjectId
+        : _projects.firstOrNull?.id;
 
     if (stored == null ||
         stored.isEmpty ||
@@ -612,11 +645,284 @@ class _CashierHomePageState extends State<CashierHomePage>
     );
   }
 
+  CashierProject? get _activeProject {
+    final id = _activeProjectId;
+    if (id == null) {
+      return null;
+    }
+    for (final project in _projects) {
+      if (project.id == id) {
+        return project;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _saveProjects() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _projectsStorageKey,
+      jsonEncode(
+        _projects
+            .map((CashierProject project) => project.toJson())
+            .toList(),
+      ),
+    );
+    if (_activeProjectId == null) {
+      await prefs.remove(_activeProjectStorageKey);
+    } else {
+      await prefs.setString(_activeProjectStorageKey, _activeProjectId!);
+    }
+  }
+
   void _toggleEditMode() {
     setState(() {
       _isEditMode = !_isEditMode;
       _draggingActionIndex = null;
     });
+  }
+
+  Future<void> _createProject() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('Veranstaltung anlegen'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            decoration: const InputDecoration(
+              labelText: 'Name',
+              hintText: 'z. B. Sommerfest 2026',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => Navigator.of(context).pop(controller.text),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(controller.text),
+              child: const Text('Anlegen'),
+            ),
+          ],
+        );
+      },
+    );
+    controller.dispose();
+
+    final trimmedName = name?.trim();
+    if (trimmedName == null || trimmedName.isEmpty) {
+      return;
+    }
+
+    final project = CashierProject(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      name: trimmedName,
+      createdAt: DateTime.now(),
+      bookings: <CashierBooking>[],
+    );
+    setState(() {
+      _projects = <CashierProject>[..._projects, project];
+      _activeProjectId = project.id;
+    });
+    await _saveProjects();
+  }
+
+  Future<void> _selectProject() async {
+    if (_projects.isEmpty) {
+      await _createProject();
+      return;
+    }
+
+    final selectedId = await showDialog<String>(
+      context: context,
+      builder: (BuildContext context) {
+        return SimpleDialog(
+          title: const Text('Veranstaltung auswählen'),
+          children: _projects
+              .map(
+                (CashierProject project) => SimpleDialogOption(
+                  onPressed: () => Navigator.of(context).pop(project.id),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        project.id == _activeProjectId
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(project.name)),
+                      Text('${project.bookingCount} Buchungen'),
+                    ],
+                  ),
+                ),
+              )
+              .toList(),
+        );
+      },
+    );
+
+    if (selectedId == null || selectedId == _activeProjectId) {
+      return;
+    }
+    setState(() {
+      _activeProjectId = selectedId;
+    });
+    await _saveProjects();
+  }
+
+  Future<void> _completeBooking() async {
+    final project = _activeProject;
+    if (_session.isEmpty) {
+      return;
+    }
+    if (project == null) {
+      await _createProject();
+      if (_activeProject == null) {
+        return;
+      }
+    }
+
+    final booking = CashierBooking.fromEntries(_session);
+    final activeId = _activeProjectId!;
+    setState(() {
+      _projects = _projects
+          .map(
+            (CashierProject item) => item.id == activeId
+                ? CashierProject(
+                    id: item.id,
+                    name: item.name,
+                    createdAt: item.createdAt,
+                    bookings: <CashierBooking>[...item.bookings, booking],
+                  )
+                : item,
+          )
+          .toList();
+    });
+    await _saveProjects();
+    _clearDraftWithoutConfirmation();
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Buchung gespeichert · ${formatMoney(booking.totalCents)}')),
+    );
+  }
+
+  Future<void> _showAnalysis() async {
+    final project = _activeProject;
+    if (project == null) {
+      await _createProject();
+      return;
+    }
+
+    final totals = <String, ({String label, int count, int cents})>{};
+    for (final booking in project.bookings) {
+      for (final entry in booking.entries) {
+        final current = totals[entry.actionId];
+        totals[entry.actionId] = (
+          label: current?.label ?? entry.label,
+          count: (current?.count ?? 0) + 1,
+          cents: (current?.cents ?? 0) + entry.signedCents,
+        );
+      }
+    }
+    final rows = totals.values.toList()
+      ..sort((a, b) => b.cents.compareTo(a.cents));
+
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: Text('Auswertung · ${project.name}'),
+          content: SizedBox(
+            width: 560,
+            child: rows.isEmpty
+                ? const Text('Noch keine abgeschlossenen Buchungen.')
+                : SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _AnalysisHeadline(
+                          bookingCount: project.bookingCount,
+                          totalCents: project.totalCents,
+                        ),
+                        const SizedBox(height: 16),
+                        for (final row in rows)
+                          ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(row.label),
+                            subtitle: Text('${row.count} Stück'),
+                            trailing: Text(
+                              formatMoney(row.cents),
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Schließen'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _resetApp() async {
+    final shouldReset = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('App zurücksetzen?'),
+          content: const Text(
+            'Alle Veranstaltungen, Buchungen und Einstellungen werden gelöscht.',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('OK'),
+            ),
+          ],
+        );
+      },
+    );
+    if (shouldReset != true) {
+      return;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.clear();
+    _clearDraftWithoutConfirmation();
+    setState(() {
+      _projects = <CashierProject>[];
+      _activeProjectId = null;
+      _tabs = <QuickActionTab>[_defaultTab()];
+      _actions = _defaultActions();
+      _selectedTabId = _defaultTabId;
+      _sessionPanelFraction = _defaultSessionPanelFraction;
+      _isEditMode = false;
+    });
+  }
+
+  void _clearDraftWithoutConfirmation() {
+    while (_session.isNotEmpty) {
+      _removeSessionEntryAt(0, animate: false);
+    }
   }
 
   List<QuickAction> _visibleActions() {
@@ -1041,9 +1347,9 @@ class _CashierHomePageState extends State<CashierHomePage>
       context: context,
       builder: (BuildContext context) {
         return AlertDialog(
-          title: const Text('Sitzung leeren?'),
+          title: const Text('Buchungsentwurf verwerfen?'),
           content: const Text(
-            'Alle Positionen der aktuellen Sitzung werden entfernt.',
+            'Alle Positionen des aktuellen Buchungsentwurfs werden entfernt.',
           ),
           actions: <Widget>[
             TextButton(
@@ -1366,11 +1672,31 @@ class _CashierHomePageState extends State<CashierHomePage>
       appBar: AppBar(
         toolbarHeight: 48,
         centerTitle: true,
-        title: Image.asset(
-          'assets/branding/logo.png',
-          height: 24,
-          fit: BoxFit.contain,
-          semanticLabel: 'FSV Bierwagenkasse',
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Image.asset(
+              'assets/branding/logo.png',
+              height: _activeProject == null ? 24 : 19,
+              fit: BoxFit.contain,
+              semanticLabel: 'FSV Bierwagenkasse',
+            ),
+            if (_activeProject != null)
+              SizedBox(
+                width: 180,
+                child: Text(
+                  _activeProject!.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontSize: 9,
+                    height: 1,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+          ],
         ),
         actions: <Widget>[
           if (isLandscape) _CompactSummary(totalCents: total),
@@ -1378,16 +1704,41 @@ class _CashierHomePageState extends State<CashierHomePage>
             tooltip: 'Mehr',
             onSelected: (value) {
               switch (value) {
+                case _HeaderMenuAction.selectProject:
+                  _selectProject();
+                  break;
+                case _HeaderMenuAction.createProject:
+                  _createProject();
+                  break;
+                case _HeaderMenuAction.showAnalysis:
+                  _showAnalysis();
+                  break;
                 case _HeaderMenuAction.exportActions:
                   _showExportDialog();
                   break;
                 case _HeaderMenuAction.importActions:
                   _showImportDialog();
                   break;
+                case _HeaderMenuAction.resetApp:
+                  _resetApp();
+                  break;
               }
             },
             itemBuilder: (BuildContext context) =>
                 const <PopupMenuEntry<_HeaderMenuAction>>[
+                  PopupMenuItem<_HeaderMenuAction>(
+                    value: _HeaderMenuAction.selectProject,
+                    child: Text('Veranstaltung wechseln'),
+                  ),
+                  PopupMenuItem<_HeaderMenuAction>(
+                    value: _HeaderMenuAction.createProject,
+                    child: Text('Veranstaltung anlegen'),
+                  ),
+                  PopupMenuItem<_HeaderMenuAction>(
+                    value: _HeaderMenuAction.showAnalysis,
+                    child: Text('Auswertung'),
+                  ),
+                  PopupMenuDivider(),
                   PopupMenuItem<_HeaderMenuAction>(
                     value: _HeaderMenuAction.exportActions,
                     child: Text('Exportieren'),
@@ -1395,6 +1746,11 @@ class _CashierHomePageState extends State<CashierHomePage>
                   PopupMenuItem<_HeaderMenuAction>(
                     value: _HeaderMenuAction.importActions,
                     child: Text('Importieren'),
+                  ),
+                  PopupMenuDivider(),
+                  PopupMenuItem<_HeaderMenuAction>(
+                    value: _HeaderMenuAction.resetApp,
+                    child: Text('App zurücksetzen'),
                   ),
                 ],
           ),
@@ -1573,6 +1929,7 @@ class _CashierHomePageState extends State<CashierHomePage>
         hasSessionEntries: _session.isNotEmpty,
         onUndo: _undoLastEntry,
         onClearSession: _clearSession,
+        onCompleteBooking: _completeBooking,
       ),
     );
   }
@@ -1657,6 +2014,37 @@ class _CompactSummary extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _AnalysisHeadline extends StatelessWidget {
+  const _AnalysisHeadline({
+    required this.bookingCount,
+    required this.totalCents,
+  });
+
+  final int bookingCount;
+  final int totalCents;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            '$bookingCount Buchungen',
+            style: theme.textTheme.bodyMedium,
+          ),
+        ),
+        Text(
+          formatMoney(totalCents),
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1929,11 +2317,13 @@ class _BottomActions extends StatelessWidget {
     required this.hasSessionEntries,
     required this.onUndo,
     required this.onClearSession,
+    required this.onCompleteBooking,
   });
 
   final bool hasSessionEntries;
   final VoidCallback onUndo;
   final VoidCallback onClearSession;
+  final VoidCallback onCompleteBooking;
 
   @override
   Widget build(BuildContext context) {
@@ -1942,9 +2332,18 @@ class _BottomActions extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: <Widget>[
         if (hasSessionEntries)
+          FloatingActionButton.extended(
+            heroTag: 'complete-booking',
+            tooltip: 'Buchung abschließen',
+            onPressed: onCompleteBooking,
+            icon: const Icon(Icons.check_rounded),
+            label: const Text('Buchung abschließen'),
+          ),
+        if (hasSessionEntries) const SizedBox(height: 10),
+        if (hasSessionEntries)
           FloatingActionButton.small(
             heroTag: 'clear-session',
-            tooltip: 'Sitzung leeren',
+            tooltip: 'Buchungsentwurf verwerfen',
             onPressed: onClearSession,
             child: const Icon(Icons.delete_outline_rounded),
           ),
@@ -3548,6 +3947,120 @@ class SessionEntry {
       iconCodePoint: action.iconCodePoint,
       iconFontFamily: action.iconFontFamily,
       iconFontPackage: action.iconFontPackage,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'actionId': actionId,
+    'label': label,
+    'signedCents': signedCents,
+    'colorPreset': colorPreset,
+    'iconCodePoint': iconCodePoint,
+    'iconFontFamily': iconFontFamily,
+    'iconFontPackage': iconFontPackage,
+  };
+
+  factory SessionEntry.fromJson(Map<String, dynamic> json) {
+    return SessionEntry(
+      id: json['id'] as String,
+      actionId: json['actionId'] as String,
+      label: json['label'] as String,
+      signedCents: json['signedCents'] as int,
+      colorPreset: json['colorPreset'] as String?,
+      iconCodePoint: json['iconCodePoint'] as int,
+      iconFontFamily: json['iconFontFamily'] as String,
+      iconFontPackage: json['iconFontPackage'] as String?,
+    );
+  }
+}
+
+class CashierBooking {
+  const CashierBooking({
+    required this.id,
+    required this.createdAt,
+    required this.entries,
+  });
+
+  final String id;
+  final DateTime createdAt;
+  final List<SessionEntry> entries;
+
+  int get totalCents => entries.fold<int>(
+    0,
+    (int sum, SessionEntry entry) => sum + entry.signedCents,
+  );
+
+  factory CashierBooking.fromEntries(List<SessionEntry> entries) {
+    return CashierBooking(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      createdAt: DateTime.now(),
+      entries: List<SessionEntry>.unmodifiable(entries),
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'createdAt': createdAt.toIso8601String(),
+    'entries': entries.map((SessionEntry entry) => entry.toJson()).toList(),
+  };
+
+  factory CashierBooking.fromJson(Map<String, dynamic> json) {
+    return CashierBooking(
+      id: json['id'] as String,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+      entries: (json['entries'] as List<dynamic>)
+          .map(
+            (dynamic item) => SessionEntry.fromJson(
+              Map<String, dynamic>.from(item as Map),
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+}
+
+class CashierProject {
+  const CashierProject({
+    required this.id,
+    required this.name,
+    required this.createdAt,
+    required this.bookings,
+  });
+
+  final String id;
+  final String name;
+  final DateTime createdAt;
+  final List<CashierBooking> bookings;
+
+  int get totalCents => bookings.fold<int>(
+    0,
+    (int sum, CashierBooking booking) => sum + booking.totalCents,
+  );
+
+  int get bookingCount => bookings.length;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'name': name,
+    'createdAt': createdAt.toIso8601String(),
+    'bookings': bookings
+        .map((CashierBooking booking) => booking.toJson())
+        .toList(),
+  };
+
+  factory CashierProject.fromJson(Map<String, dynamic> json) {
+    return CashierProject(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+      bookings: (json['bookings'] as List<dynamic>? ?? <dynamic>[])
+          .map(
+            (dynamic item) => CashierBooking.fromJson(
+              Map<String, dynamic>.from(item as Map),
+            ),
+          )
+          .toList(growable: true),
     );
   }
 }
