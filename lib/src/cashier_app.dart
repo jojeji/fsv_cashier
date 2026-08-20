@@ -1619,21 +1619,38 @@ class _CompactSummary extends StatelessWidget {
       padding: const EdgeInsets.only(right: 4),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(
-            alpha: 0.72,
-          ),
-          borderRadius: BorderRadius.circular(999),
+          color: theme.colorScheme.primaryContainer.withValues(alpha: 0.82),
+          borderRadius: BorderRadius.circular(14),
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          child: Text(
-            formatMoney(totalCents),
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: isNegative
-                  ? theme.colorScheme.error
-                  : theme.colorScheme.onSurface,
-            ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: <Widget>[
+              Text(
+                'GESAMT',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 9,
+                  letterSpacing: 0.8,
+                  height: 1,
+                  fontWeight: FontWeight.w800,
+                  color: theme.colorScheme.onPrimaryContainer.withValues(
+                    alpha: 0.7,
+                  ),
+                ),
+              ),
+              Text(
+                formatMoney(totalCents),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  height: 1.05,
+                  fontWeight: FontWeight.w900,
+                  color: isNegative
+                      ? theme.colorScheme.error
+                      : theme.colorScheme.onPrimaryContainer,
+                ),
+              ),
+            ],
           ),
         ),
       ),
