@@ -1449,7 +1449,10 @@ class _CashierHomePageState extends State<CashierHomePage>
                                     ),
                                   )
                                   .toDouble();
-                          const gap = 8.0;
+                          // Keep a generous invisible grab area around the
+                          // divider. The visible handle remains compact,
+                          // but touch users should not need pixel precision.
+                          const gap = 24.0;
                           final actionExtent = math.max(
                             0.0,
                             mainAxis - sessionExtent - gap,
@@ -1893,22 +1896,27 @@ class _SplitHandle extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onPanUpdate: onPanUpdate,
-      child: Center(
-        child: Container(
-          width: axis == Axis.vertical ? 72 : 14,
-          height: axis == Axis.vertical ? 14 : 72,
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface.withValues(alpha: 0.78),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: theme.colorScheme.outlineVariant),
-          ),
-          child: Icon(
-            Icons.drag_handle_rounded,
-            size: 18,
-            color: theme.colorScheme.outline,
+    return MouseRegion(
+      cursor: axis == Axis.vertical
+          ? SystemMouseCursors.resizeRow
+          : SystemMouseCursors.resizeColumn,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanUpdate: onPanUpdate,
+        child: Center(
+          child: Container(
+            width: axis == Axis.vertical ? 72 : 10,
+            height: axis == Axis.vertical ? 10 : 72,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface.withValues(alpha: 0.9),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: theme.colorScheme.outlineVariant),
+            ),
+            child: Icon(
+              Icons.drag_handle_rounded,
+              size: 18,
+              color: theme.colorScheme.outline,
+            ),
           ),
         ),
       ),
