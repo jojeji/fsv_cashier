@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <!--
+    If you are serving your web app in a path other than the root, change the
+    href value below to reflect the base path you are serving from.
+
+    The path provided below has to start and end with a slash "/" in order for
+    it to work correctly.
+
+    For more details:
+    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
+
+    This is a placeholder for base href that will be replaced by the value of
+    the `--base-href` argument provided to `flutter build`.
+  -->
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="A new Flutter project.">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="fsv_cashier">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>fsv_cashier</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    #pwa-install-prompt {
+      position: fixed;
+      z-index: 9999;
+      right: 16px;
+      bottom: 16px;
+      width: min(360px, calc(100vw - 32px));
+      padding: 16px;
+      color: #102a33;
+      background: #ffffff;
+      border: 1px solid rgba(14, 116, 144, 0.18);
+      border-radius: 18px;
+      box-shadow: 0 12px 36px rgba(16, 42, 51, 0.22);
+      font: 15px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    #pwa-install-prompt[hidden] {
+      display: none;
+    }
+
+    #pwa-install-prompt p {
+      margin: 0 0 12px;
+    }
+
+    #pwa-install-prompt .pwa-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    #pwa-install-prompt button {
+      border: 0;
+      border-radius: 999px;
+      padding: 9px 14px;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    #pwa-install-prompt .pwa-dismiss {
+      color: #49616a;
+      background: #edf2f3;
+    }
+
+    #pwa-install-prompt .pwa-install {
+      color: #ffffff;
+      background: #0e7490;
+    }
+  </style>
+</head>
+<body>
+  <aside id="pwa-install-prompt" hidden aria-live="polite">
+    <p>FSV Bierwagenkasse als App installieren?</p>
+    <div class="pwa-actions">
+      <button class="pwa-dismiss" type="button">Später</button>
+      <button class="pwa-install" type="button">Jetzt installieren</button>
+    </div>
+  </aside>
+
+  <script>
+    (() => {
+      const prompt = document.querySelector('#pwa-install-prompt');
+      const installButton = prompt.querySelector('.pwa-install');
+      const dismissButton = prompt.querySelector('.pwa-dismiss');
+      const dismissedKey = 'fsv-cashier-install-prompt-dismissed';
+      let deferredPrompt;
+
+      const isStandalone = window.matchMedia('(display-mode: standalone)').matches
+        || window.navigator.standalone === true;
+
+      const hidePrompt = () => {
+        prompt.hidden = true;
+      };
+
+      window.addEventListener('beforeinstallprompt', (event) => {
+        event.preventDefault();
+        deferredPrompt = event;
+        if (!isStandalone && !localStorage.getItem(dismissedKey)) {
+          prompt.hidden = false;
+        }
+      });
+
+      installButton.addEventListener('click', async () => {
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        await deferredPrompt.userChoice;
+        deferredPrompt = null;
+        hidePrompt();
+      });
+
+      dismissButton.addEventListener('click', () => {
+        localStorage.setItem(dismissedKey, '1');
+        hidePrompt();
+      });
+
+      window.addEventListener('appinstalled', () => {
+        localStorage.removeItem(dismissedKey);
+        hidePrompt();
+      });
+    })();
+  </script>
+  <!--
+    You can customize the "flutter_bootstrap.js" script.
+    This is useful to provide a custom configuration to the Flutter loader
+    or to give the user feedback during the initialization process.
+
+    For more details:
+    * https://docs.flutter.dev/platform-integration/web/initialization
+  -->
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
