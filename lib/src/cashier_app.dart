@@ -1146,9 +1146,14 @@ class _CashierHomePageState extends State<CashierHomePage>
   }
 
   void _clearDraftWithoutConfirmation() {
-    while (_session.isNotEmpty) {
-      _removeSessionEntryAt(0, animate: false);
+    if (_session.isEmpty) {
+      return;
     }
+
+    setState(() {
+      _session.clear();
+      _sessionListKey = GlobalKey<AnimatedListState>();
+    });
   }
 
   List<QuickAction> _visibleActions() {
@@ -1567,7 +1572,7 @@ class _CashierHomePageState extends State<CashierHomePage>
     }
 
     HapticFeedback.selectionClick();
-    _removeSessionEntryAt(0, animate: true);
+    _removeOneFromDisplayGroup(0, animate: true);
   }
 
   Future<void> _clearSession() async {
@@ -1602,17 +1607,7 @@ class _CashierHomePageState extends State<CashierHomePage>
     }
 
     HapticFeedback.mediumImpact();
-    while (_session.isNotEmpty) {
-      _removeSessionEntryAt(0, animate: false);
-    }
-  }
-
-  void _removeSessionEntryAt(int index, {required bool animate}) {
-    _removeSessionEntryAtWithDisplayIndex(
-      index,
-      displayIndex: index,
-      animate: animate,
-    );
+    _clearDraftWithoutConfirmation();
   }
 
   void _removeOneFromDisplayGroup(
