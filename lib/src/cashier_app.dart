@@ -1217,6 +1217,15 @@ class _CashierHomePageState extends State<CashierHomePage>
     );
   }
 
+  Future<void> _showChangeCalculator(int totalCents) async {
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext context) => Dialog.fullscreen(
+        child: _ChangeCalculatorPage(totalCents: totalCents),
+      ),
+    );
+  }
+
   Future<CashierPreset?> _createPreset() async {
     final controller = TextEditingController();
     final name = await showDialog<String>(
@@ -2167,7 +2176,14 @@ class _CashierHomePageState extends State<CashierHomePage>
           ],
         ),
         actions: <Widget>[
-          if (isLandscape) _CompactSummary(totalCents: total),
+          if (isLandscape) ...<Widget>[
+            _CompactSummary(totalCents: total),
+            IconButton(
+              tooltip: 'Wechselgeld berechnen',
+              icon: const Icon(Icons.help_outline_rounded),
+              onPressed: () => _showChangeCalculator(total),
+            ),
+          ],
           PopupMenuButton<_HeaderMenuAction>(
             tooltip: 'Mehr',
             onSelected: (value) {
@@ -2282,7 +2298,10 @@ class _CashierHomePageState extends State<CashierHomePage>
             child: Column(
               children: <Widget>[
                 if (!isLandscape) ...<Widget>[
-                  _SummaryCard(totalCents: total),
+                  _SummaryCard(
+                    totalCents: total,
+                    onChangeCalculator: () => _showChangeCalculator(total),
+                  ),
                   const SizedBox(height: 8),
                 ],
                 Expanded(
@@ -2432,10 +2451,247 @@ class _CashierHomePageState extends State<CashierHomePage>
   }
 }
 
-class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({required this.totalCents});
+class _ChangeCalculatorPage extends StatefulWidget {
+  const _ChangeCalculatorPage({required this.totalCents});
 
   final int totalCents;
+
+  @override
+  State<_ChangeCalculatorPage> createState() => _ChangeCalculatorPageState();
+}
+
+class _ChangeCalculatorPageState extends State<_ChangeCalculatorPage> {
+  int _givenCents = 0;
+  String _keypadDigits = '';
+
+  void _addDenomination(int cents) {
+    setState(() {
+      _givenCents += cents;
+      _keypadDigits = '';
+    });
+  }
+
+  void _pressDigit(String digit) {
+    if (_keypadDigits.length >= 8) {
+      return;
+    }
+    setState(() {
+      _keypadDigits += digit;
+    });
+  }
+
+  void _backspace() {
+    if (_keypadDigits.isEmpty) {
+      return;
+    }
+    setState(() {
+      _keypadDigits = _keypadDigits.substring(0, _keypadDigits.length - 1);
+    });
+  }
+
+  void _clear() {
+    setState(() {
+      _givenCents = 0;
+      _keypadDigits = '';
+    });
+  }
+
+  int get _keypadCents => int.tryParse(_keypadDigits) ?? 0;
+
+  String _formatKeypadAmount() {
+    final euros = _keypadCents ~/ 100;
+    final cents = (_keypadCents % 100).toString().padLeft(2, '0');
+    return '$euros,$cents €';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final difference = _givenCents - widget.totalCents;
+    final isMissing = difference < 0;
+    final isExact = difference == 0;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Wechselgeld'),
+        leading: IconButton(
+          tooltip: 'Schließen',
+          icon: const Icon(Icons.close_rounded),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Alles löschen',
+            icon: const Icon(Icons.delete_sweep_rounded),
+            onPressed: _clear,
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 620),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        children: <Widget>[
+                          Text(
+                            'Zu bezahlen',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            formatMoney(widget.totalCents),
+                            style: theme.textTheme.headlineMedium?.copyWith(
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Text('Gegeben', style: theme.textTheme.labelLarge),
+                          Text(
+                            formatMoney(_givenCents),
+                            style: theme.textTheme.displaySmall?.copyWith(
+                              fontWeight: FontWeight.w900,
+                              color: isMissing
+                                  ? theme.colorScheme.error
+                                  : theme.colorScheme.primary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            isMissing
+                                ? 'Noch ${formatMoney(-difference)} fehlen'
+                                : isExact
+                                ? 'Passt genau'
+                                : 'Wechselgeld: ${formatMoney(difference)}',
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: isMissing
+                                  ? theme.colorScheme.error
+                                  : theme.colorScheme.primary,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Scheine und Münzen',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <int>[5, 10, 20, 50, 1, 2, 50, 20, 10, 5]
+                        .asMap()
+                        .entries
+                        .map((entry) {
+                          final cents = entry.key < 4
+                              ? entry.value * 100
+                              : entry.value * 10;
+                          return OutlinedButton(
+                            onPressed: () => _addDenomination(cents),
+                            child: Text(formatMoney(cents)),
+                          );
+                        })
+                        .toList(),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          'Betrag exakt eingeben',
+                          style: theme.textTheme.titleMedium,
+                        ),
+                      ),
+                      Text(
+                        _formatKeypadAmount(),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  GridView.count(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 2.1,
+                    children: <Widget>[
+                      for (final digit in <String>[
+                        '1',
+                        '2',
+                        '3',
+                        '4',
+                        '5',
+                        '6',
+                        '7',
+                        '8',
+                        '9',
+                      ])
+                        _keyButton(digit, () => _pressDigit(digit)),
+                      _keyButton('00', () {
+                        _pressDigit('0');
+                        _pressDigit('0');
+                      }),
+                      _keyButton('0', () => _pressDigit('0')),
+                      _keyButton('⌫', _backspace),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton.icon(
+                    onPressed: _keypadDigits.isEmpty
+                        ? null
+                        : () {
+                            setState(() {
+                              _givenCents = _keypadCents;
+                              _keypadDigits = '';
+                            });
+                          },
+                    icon: const Icon(Icons.check_rounded),
+                    label: const Text('Betrag übernehmen'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _keyButton(String label, VoidCallback onPressed) {
+    return FilledButton.tonal(
+      onPressed: onPressed,
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+}
+
+class _SummaryCard extends StatelessWidget {
+  const _SummaryCard({
+    required this.totalCents,
+    required this.onChangeCalculator,
+  });
+
+  final int totalCents;
+  final VoidCallback onChangeCalculator;
 
   @override
   Widget build(BuildContext context) {
@@ -2445,17 +2701,28 @@ class _SummaryCard extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-        child: Center(
-          child: Text(
-            formatMoney(totalCents),
-            textAlign: TextAlign.center,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: isNegative
-                  ? theme.colorScheme.error
-                  : theme.colorScheme.onSurface,
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Center(
+                child: Text(
+                  formatMoney(totalCents),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: isNegative
+                        ? theme.colorScheme.error
+                        : theme.colorScheme.onSurface,
+                  ),
+                ),
+              ),
             ),
-          ),
+            IconButton.filledTonal(
+              tooltip: 'Wechselgeld berechnen',
+              onPressed: onChangeCalculator,
+              icon: const Icon(Icons.help_outline_rounded),
+            ),
+          ],
         ),
       ),
     );
