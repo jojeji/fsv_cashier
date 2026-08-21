@@ -8,6 +8,7 @@
 - Sitzung: _Veraltet._ Im UI wird dafür künftig Buchungsentwurf verwendet.
 - Position: Ein einzelner Posten in der Sitzung, der durch einen Tap auf einen Button hinzugefügt wird.
 - Positionsliste: Die sichtbare Liste der erfassten Positionen in der Sitzung. _Avoid_: Verlauf
+- Positionsdarstellung: Die lokale Einstellung, ob gleiche Positionen in der Positionsliste aufaddiert oder einzeln untereinander angezeigt werden. Standard ist Aufaddieren.
 - Button: Eine konfigurierbare Kachel mit Bezeichnung, Preis, Vorzeichen, Icon, Tab-Zuordnung und Größenstufe. _Avoid_: Positionsbutton, Kachel
 - Tab: Eine benannte Gruppe von Buttons, zwischen der oben gewechselt wird. _Avoid_: Seite, Filter
 - Iconset: Eine auswählbare Sammlung von Icons im Bearbeitungsmodus. _Avoid_: Icon-Pack, Symbolsatz

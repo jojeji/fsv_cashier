@@ -18,6 +18,7 @@ const String _layoutStorageKey = 'cashier.layout.v2';
 const String _legacyActionsStorageKey = 'cashier.quick_actions.v1';
 const String _projectsStorageKey = 'cashier.projects.v1';
 const String _activeProjectStorageKey = 'cashier.active_project.v1';
+const String _aggregateEntriesStorageKey = 'cashier.aggregate_entries.v1';
 const String _exportRootKey = 'cashier.layout.export';
 const int _exportVersion = 2;
 const String _appVersion = '1.0';
@@ -29,6 +30,7 @@ enum _HeaderMenuAction {
   showAnalysis,
   showBookingLog,
   showAbout,
+  showSettings,
   exportActions,
   importActions,
   resetApp,
@@ -421,7 +423,7 @@ class CashierHomePage extends StatefulWidget {
 class _CashierHomePageState extends State<CashierHomePage>
     with TickerProviderStateMixin {
   final List<SessionEntry> _session = <SessionEntry>[];
-  final GlobalKey<AnimatedListState> _sessionListKey =
+  GlobalKey<AnimatedListState> _sessionListKey =
       GlobalKey<AnimatedListState>();
   final GlobalKey _sessionPanelKey = GlobalKey();
   final ScrollController _sessionScrollController = ScrollController();
@@ -436,6 +438,7 @@ class _CashierHomePageState extends State<CashierHomePage>
   int? _draggingActionIndex;
   String _selectedTabId = _defaultTabId;
   double _sessionPanelFraction = _defaultSessionPanelFraction;
+  bool _aggregateSessionEntries = true;
 
   @override
   void initState() {
@@ -459,6 +462,8 @@ class _CashierHomePageState extends State<CashierHomePage>
     final legacyStored = prefs.getString(_legacyActionsStorageKey);
     final projectsStored = prefs.getString(_projectsStorageKey);
     final activeProjectId = prefs.getString(_activeProjectStorageKey);
+    _aggregateSessionEntries =
+        prefs.getBool(_aggregateEntriesStorageKey) ?? true;
 
     CashierLayoutSnapshot snapshot;
     if (stored != null && stored.isNotEmpty) {
@@ -678,6 +683,36 @@ class _CashierHomePageState extends State<CashierHomePage>
     } else {
       await prefs.setString(_activeProjectStorageKey, _activeProjectId!);
     }
+  }
+
+  Future<void> _saveSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_aggregateEntriesStorageKey, _aggregateSessionEntries);
+  }
+
+  List<_SessionDisplayEntry> get _displayEntries {
+    if (!_aggregateSessionEntries) {
+      return _session
+          .map(
+            (SessionEntry entry) => _SessionDisplayEntry(
+              entry: entry,
+              quantity: 1,
+              totalCents: entry.signedCents,
+            ),
+          )
+          .toList();
+    }
+
+    final grouped = <String, _SessionDisplayEntry>{};
+    for (final entry in _session) {
+      final current = grouped[entry.actionId];
+      grouped[entry.actionId] = _SessionDisplayEntry(
+        entry: current?.entry ?? entry,
+        quantity: (current?.quantity ?? 0) + 1,
+        totalCents: (current?.totalCents ?? 0) + entry.signedCents,
+      );
+    }
+    return grouped.values.toList();
   }
 
   void _toggleEditMode() {
@@ -1022,6 +1057,45 @@ class _CashierHomePageState extends State<CashierHomePage>
     );
   }
 
+  Future<void> _showSettings() async {
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext context) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setDialogState) {
+            return AlertDialog(
+              title: const Text('Einstellungen'),
+              content: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Positionen aufaddieren'),
+                subtitle: Text(
+                  _aggregateSessionEntries
+                      ? 'Gleiche Positionen werden zusammengefasst.'
+                      : 'Jede Position wird einzeln angezeigt.',
+                ),
+                value: _aggregateSessionEntries,
+                onChanged: (bool value) {
+                  setState(() {
+                    _aggregateSessionEntries = value;
+                    _sessionListKey = GlobalKey<AnimatedListState>();
+                  });
+                  setDialogState(() {});
+                  unawaited(_saveSettings());
+                },
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Schließen'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   String _formatBookingTime(DateTime time) {
     final local = time.toLocal();
     final hour = local.hour.toString().padLeft(2, '0');
@@ -1065,6 +1139,8 @@ class _CashierHomePageState extends State<CashierHomePage>
       _actions = _defaultActions();
       _selectedTabId = _defaultTabId;
       _sessionPanelFraction = _defaultSessionPanelFraction;
+      _aggregateSessionEntries = true;
+      _sessionListKey = GlobalKey<AnimatedListState>();
       _isEditMode = false;
     });
   }
@@ -1316,10 +1392,16 @@ class _CashierHomePageState extends State<CashierHomePage>
 
   void _commitEntry(QuickAction action) {
     final entry = SessionEntry.fromAction(action);
+    final hadDisplayGroup = _displayEntries.any(
+      (_SessionDisplayEntry item) => item.entry.actionId == entry.actionId,
+    );
 
     setState(() {
       _session.insert(0, entry);
     });
+    if (_aggregateSessionEntries && hadDisplayGroup) {
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
@@ -1526,6 +1608,44 @@ class _CashierHomePageState extends State<CashierHomePage>
   }
 
   void _removeSessionEntryAt(int index, {required bool animate}) {
+    _removeSessionEntryAtWithDisplayIndex(
+      index,
+      displayIndex: index,
+      animate: animate,
+    );
+  }
+
+  void _removeOneFromDisplayGroup(
+    int displayIndex, {
+    required bool animate,
+  }) {
+    final displayed = _displayEntries;
+    if (displayIndex < 0 || displayIndex >= displayed.length) {
+      return;
+    }
+
+    final targetActionId = displayed[displayIndex].entry.actionId;
+    final sessionIndex = _session.indexWhere(
+      (SessionEntry entry) => entry.actionId == targetActionId,
+    );
+    if (sessionIndex == -1) {
+      return;
+    }
+
+    _removeSessionEntryAtWithDisplayIndex(
+      sessionIndex,
+      displayIndex: displayIndex,
+      animate: animate,
+      removeDisplayed: displayed[displayIndex].quantity == 1,
+    );
+  }
+
+  void _removeSessionEntryAtWithDisplayIndex(
+    int index, {
+    required int displayIndex,
+    required bool animate,
+    bool removeDisplayed = true,
+  }) {
     if (index < 0 || index >= _session.length) {
       return;
     }
@@ -1536,8 +1656,12 @@ class _CashierHomePageState extends State<CashierHomePage>
       _session.removeAt(index);
     });
 
+    if (!removeDisplayed) {
+      return;
+    }
+
     if (!animate) {
-      _sessionListKey.currentState?.removeItem(index, (
+      _sessionListKey.currentState?.removeItem(displayIndex, (
         BuildContext context,
         Animation<double> animation,
       ) {
@@ -1546,7 +1670,7 @@ class _CashierHomePageState extends State<CashierHomePage>
       return;
     }
 
-    _sessionListKey.currentState?.removeItem(index, (
+    _sessionListKey.currentState?.removeItem(displayIndex, (
       BuildContext context,
       Animation<double> animation,
     ) {
@@ -1576,7 +1700,13 @@ class _CashierHomePageState extends State<CashierHomePage>
           ).animate(curved),
           child: Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: _SessionRow(entry: entry, accent: accent, onRemove: () {}),
+            child: _SessionRow(
+              entry: entry,
+              quantity: 1,
+              totalCents: entry.signedCents,
+              accent: accent,
+              onRemove: () {},
+            ),
           ),
         ),
       ),
@@ -1869,6 +1999,9 @@ class _CashierHomePageState extends State<CashierHomePage>
                 case _HeaderMenuAction.showAbout:
                   _showAbout();
                   break;
+                case _HeaderMenuAction.showSettings:
+                  _showSettings();
+                  break;
                 case _HeaderMenuAction.exportActions:
                   _showExportDialog();
                   break;
@@ -1916,6 +2049,10 @@ class _CashierHomePageState extends State<CashierHomePage>
                   PopupMenuItem<_HeaderMenuAction>(
                     value: _HeaderMenuAction.showAbout,
                     child: Text('Über'),
+                  ),
+                  PopupMenuItem<_HeaderMenuAction>(
+                    value: _HeaderMenuAction.showSettings,
+                    child: Text('Einstellungen'),
                   ),
                 ],
           ),
@@ -1985,12 +2122,12 @@ class _CashierHomePageState extends State<CashierHomePage>
                                 SizedBox(
                                   width: sessionExtent,
                                   child: _SessionPanel(
-                                    entries: _session,
+                                    entries: _displayEntries,
                                     panelKey: _sessionPanelKey,
                                     listKey: _sessionListKey,
                                     scrollController: _sessionScrollController,
                                     onRemove: (int index) =>
-                                        _removeSessionEntryAt(
+                                        _removeOneFromDisplayGroup(
                                           index,
                                           animate: true,
                                         ),
@@ -2037,12 +2174,12 @@ class _CashierHomePageState extends State<CashierHomePage>
                               SizedBox(
                                 height: sessionExtent,
                                 child: _SessionPanel(
-                                  entries: _session,
+                                  entries: _displayEntries,
                                   panelKey: _sessionPanelKey,
                                   listKey: _sessionListKey,
                                   scrollController: _sessionScrollController,
                                   onRemove: (int index) =>
-                                      _removeSessionEntryAt(
+                                      _removeOneFromDisplayGroup(
                                         index,
                                         animate: true,
                                       ),
@@ -2223,7 +2360,7 @@ class _SessionPanel extends StatelessWidget {
     required this.onRemove,
   });
 
-  final List<SessionEntry> entries;
+  final List<_SessionDisplayEntry> entries;
   final GlobalKey panelKey;
   final GlobalKey<AnimatedListState> listKey;
   final ScrollController scrollController;
@@ -2259,7 +2396,8 @@ class _SessionPanel extends StatelessWidget {
                     int index,
                     Animation<double> animation,
                   ) {
-                    final entry = entries[index];
+                    final displayed = entries[index];
+                    final entry = displayed.entry;
                     final accent = accentForSessionEntry(entry);
                     final curved = CurvedAnimation(
                       parent: animation,
@@ -2298,6 +2436,8 @@ class _SessionPanel extends StatelessWidget {
                               onDismissed: (_) => onRemove(index),
                               child: _SessionRow(
                                 entry: entry,
+                                quantity: displayed.quantity,
+                                totalCents: displayed.totalCents,
                                 accent: accent,
                                 onRemove: () => onRemove(index),
                               ),
@@ -2326,11 +2466,15 @@ class _SessionPanel extends StatelessWidget {
 class _SessionRow extends StatelessWidget {
   const _SessionRow({
     required this.entry,
+    required this.quantity,
+    required this.totalCents,
     required this.accent,
     required this.onRemove,
   });
 
   final SessionEntry entry;
+  final int quantity;
+  final int totalCents;
   final Color accent;
   final VoidCallback onRemove;
 
@@ -2356,7 +2500,7 @@ class _SessionRow extends StatelessWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              entry.label,
+              quantity > 1 ? '$quantity × ${entry.label}' : entry.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleSmall?.copyWith(
@@ -2368,7 +2512,7 @@ class _SessionRow extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              formatMoney(entry.signedCents),
+              formatMoney(totalCents),
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: accent,
                 fontWeight: FontWeight.w700,
@@ -4138,6 +4282,14 @@ class SessionEntry {
       iconFontPackage: json['iconFontPackage'] as String?,
     );
   }
+}
+
+class _SessionDisplayEntry {
+  const _SessionDisplayEntry({required this.entry, required this.quantity, required this.totalCents});
+
+  final SessionEntry entry;
+  final int quantity;
+  final int totalCents;
 }
 
 class CashierBooking {
