@@ -20,7 +20,7 @@ const String _projectsStorageKey = 'cashier.projects.v1';
 const String _activeProjectStorageKey = 'cashier.active_project.v1';
 const String _aggregateEntriesStorageKey = 'cashier.aggregate_entries.v1';
 const String _exportRootKey = 'cashier.layout.export';
-const int _exportVersion = 2;
+const int _exportVersion = 3;
 const String _appVersion = '1.0';
 const String _fsvWebsite = 'https://www.fsv-mohlsdorf.de/';
 
@@ -31,6 +31,7 @@ enum _HeaderMenuAction {
   showBookingLog,
   showAbout,
   showSettings,
+  showPresets,
   exportActions,
   importActions,
   resetApp,
@@ -344,12 +345,14 @@ class CashierLayoutSnapshot {
     required this.actions,
     required this.selectedTabId,
     required this.sessionPanelFraction,
+    this.presets = const <CashierPreset>[],
   });
 
   final List<QuickActionTab> tabs;
   final List<QuickAction> actions;
   final String selectedTabId;
   final double sessionPanelFraction;
+  final List<CashierPreset> presets;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'type': _exportRootKey,
@@ -358,6 +361,7 @@ class CashierLayoutSnapshot {
     'sessionPanelFraction': sessionPanelFraction,
     'tabs': tabs.map((QuickActionTab tab) => tab.toJson()).toList(),
     'actions': actions.map((QuickAction action) => action.toJson()).toList(),
+    'presets': presets.map((CashierPreset preset) => preset.toJson()).toList(),
   };
 
   factory CashierLayoutSnapshot.fromJson(dynamic decoded) {
@@ -402,6 +406,17 @@ class CashierLayoutSnapshot {
               .toList()
         : <QuickAction>[];
 
+    final rawPresets = decoded['presets'];
+    final presets = rawPresets is List
+        ? rawPresets
+              .map(
+                (dynamic item) => CashierPreset.fromJson(
+                  Map<String, dynamic>.from(item as Map),
+                ),
+              )
+              .toList()
+        : <CashierPreset>[];
+
     return CashierLayoutSnapshot(
       tabs: tabs.isEmpty ? <QuickActionTab>[_defaultTab()] : tabs,
       actions: actions,
@@ -409,6 +424,7 @@ class CashierLayoutSnapshot {
       sessionPanelFraction:
           (decoded['sessionPanelFraction'] as num?)?.toDouble() ??
           _defaultSessionPanelFraction,
+      presets: presets,
     );
   }
 }
@@ -423,8 +439,7 @@ class CashierHomePage extends StatefulWidget {
 class _CashierHomePageState extends State<CashierHomePage>
     with TickerProviderStateMixin {
   final List<SessionEntry> _session = <SessionEntry>[];
-  GlobalKey<AnimatedListState> _sessionListKey =
-      GlobalKey<AnimatedListState>();
+  GlobalKey<AnimatedListState> _sessionListKey = GlobalKey<AnimatedListState>();
   final GlobalKey _sessionPanelKey = GlobalKey();
   final ScrollController _sessionScrollController = ScrollController();
   final List<_EntryFlightController> _activeEntryFlights =
@@ -432,6 +447,7 @@ class _CashierHomePageState extends State<CashierHomePage>
   List<QuickAction> _actions = <QuickAction>[];
   List<QuickActionTab> _tabs = <QuickActionTab>[_defaultTab()];
   List<CashierProject> _projects = <CashierProject>[];
+  List<CashierPreset> _presets = <CashierPreset>[];
   String? _activeProjectId;
   bool _isEditMode = false;
   bool _isLoading = true;
@@ -503,6 +519,7 @@ class _CashierHomePageState extends State<CashierHomePage>
     _actions = snapshot.actions
         .map((QuickAction action) => _normalizeActionTab(action))
         .toList();
+    _presets = snapshot.presets;
 
     if (projectsStored != null && projectsStored.isNotEmpty) {
       try {
@@ -518,9 +535,8 @@ class _CashierHomePageState extends State<CashierHomePage>
         _projects = <CashierProject>[];
       }
     }
-    _activeProjectId = _projects.any(
-      (CashierProject project) => project.id == activeProjectId,
-    )
+    _activeProjectId =
+        _projects.any((CashierProject project) => project.id == activeProjectId)
         ? activeProjectId
         : _projects.firstOrNull?.id;
 
@@ -650,6 +666,7 @@ class _CashierHomePageState extends State<CashierHomePage>
           actions: _actions,
           selectedTabId: _selectedTabId,
           sessionPanelFraction: _sessionPanelFraction,
+          presets: _presets,
         ).toJson(),
       ),
     );
@@ -673,9 +690,7 @@ class _CashierHomePageState extends State<CashierHomePage>
     await prefs.setString(
       _projectsStorageKey,
       jsonEncode(
-        _projects
-            .map((CashierProject project) => project.toJson())
-            .toList(),
+        _projects.map((CashierProject project) => project.toJson()).toList(),
       ),
     );
     if (_activeProjectId == null) {
@@ -850,7 +865,11 @@ class _CashierHomePageState extends State<CashierHomePage>
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Buchung gespeichert · ${formatMoney(booking.totalCents)}')),
+      SnackBar(
+        content: Text(
+          'Buchung gespeichert · ${formatMoney(booking.totalCents)}',
+        ),
+      ),
     );
   }
 
@@ -901,7 +920,9 @@ class _CashierHomePageState extends State<CashierHomePage>
                             subtitle: Text('${row.count} Stück'),
                             trailing: Text(
                               formatMoney(row.cents),
-                              style: const TextStyle(fontWeight: FontWeight.w800),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
                       ],
@@ -958,7 +979,8 @@ class _CashierHomePageState extends State<CashierHomePage>
                         trailing: IconButton(
                           tooltip: 'Buchung löschen',
                           icon: const Icon(Icons.delete_outline_rounded),
-                          onPressed: () => Navigator.of(context).pop(booking.id),
+                          onPressed: () =>
+                              Navigator.of(context).pop(booking.id),
                         ),
                       );
                     },
@@ -1096,6 +1118,177 @@ class _CashierHomePageState extends State<CashierHomePage>
     );
   }
 
+  CashierLayoutSnapshot _currentLayoutSnapshot() {
+    return CashierLayoutSnapshot(
+      tabs: _tabs,
+      actions: _actions,
+      selectedTabId: _selectedTabId,
+      sessionPanelFraction: _sessionPanelFraction,
+    );
+  }
+
+  Future<void> _showPresets() async {
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext context) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setDialogState) {
+            return AlertDialog(
+              title: const Text('Presets'),
+              content: SizedBox(
+                width: 460,
+                child: _presets.isEmpty
+                    ? const Text(
+                        'Noch keine Presets vorhanden. Speichere deinen aktuellen Aufbau als Vorlage.',
+                      )
+                    : ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 360),
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: _presets.length,
+                          separatorBuilder: (_, _) => const Divider(height: 1),
+                          itemBuilder: (BuildContext context, int index) {
+                            final preset = _presets[index];
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(preset.name),
+                              subtitle: Text(
+                                '${preset.layout.actions.length} Positionen · ${preset.layout.tabs.length} Reiter',
+                              ),
+                              leading: const Icon(Icons.bookmark_rounded),
+                              trailing: Wrap(
+                                spacing: 0,
+                                children: <Widget>[
+                                  IconButton(
+                                    tooltip: 'Anwenden',
+                                    icon: const Icon(Icons.play_arrow_rounded),
+                                    onPressed: () async {
+                                      await _applyPreset(preset);
+                                      if (context.mounted) {
+                                        Navigator.of(context).pop();
+                                      }
+                                    },
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Löschen',
+                                    icon: const Icon(
+                                      Icons.delete_outline_rounded,
+                                    ),
+                                    onPressed: () async {
+                                      setState(() {
+                                        _presets = _presets
+                                            .where(
+                                              (CashierPreset item) =>
+                                                  item.id != preset.id,
+                                            )
+                                            .toList();
+                                      });
+                                      await _saveLayout();
+                                      setDialogState(() {});
+                                    },
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+              ),
+              actions: <Widget>[
+                TextButton.icon(
+                  onPressed: () async {
+                    final preset = await _createPreset();
+                    if (preset != null) {
+                      setDialogState(() {});
+                    }
+                  },
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Aktuellen Aufbau speichern'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Schließen'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<CashierPreset?> _createPreset() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('Preset speichern'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(
+            labelText: 'Name',
+            hintText: 'z. B. Sommerfest',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (_) => Navigator.of(context).pop(controller.text),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text),
+            child: const Text('Speichern'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+
+    final trimmedName = name?.trim();
+    if (trimmedName == null || trimmedName.isEmpty) {
+      return null;
+    }
+
+    final preset = CashierPreset(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      name: trimmedName,
+      layout: _currentLayoutSnapshot(),
+    );
+    setState(() {
+      _presets = <CashierPreset>[..._presets, preset];
+    });
+    await _saveLayout();
+    return preset;
+  }
+
+  Future<void> _applyPreset(CashierPreset preset) async {
+    final layout = preset.layout;
+    setState(() {
+      _tabs = layout.tabs.isEmpty
+          ? <QuickActionTab>[_defaultTab()]
+          : layout.tabs;
+      _selectedTabId =
+          _tabs.any((QuickActionTab tab) => tab.id == layout.selectedTabId)
+          ? layout.selectedTabId
+          : _tabs.first.id;
+      _sessionPanelFraction = layout.sessionPanelFraction
+          .clamp(_minSessionPanelFraction, _maxSessionPanelFraction)
+          .toDouble();
+      _actions = layout.actions.map(_normalizeActionTab).toList();
+      _isEditMode = false;
+    });
+    await _saveLayout();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Preset „${preset.name}“ angewendet')),
+      );
+    }
+  }
+
   String _formatBookingTime(DateTime time) {
     final local = time.toLocal();
     final hour = local.hour.toString().padLeft(2, '0');
@@ -1134,6 +1327,7 @@ class _CashierHomePageState extends State<CashierHomePage>
     _clearDraftWithoutConfirmation();
     setState(() {
       _projects = <CashierProject>[];
+      _presets = <CashierPreset>[];
       _activeProjectId = null;
       _tabs = <QuickActionTab>[_defaultTab()];
       _actions = _defaultActions();
@@ -1610,10 +1804,7 @@ class _CashierHomePageState extends State<CashierHomePage>
     _clearDraftWithoutConfirmation();
   }
 
-  void _removeOneFromDisplayGroup(
-    int displayIndex, {
-    required bool animate,
-  }) {
+  void _removeOneFromDisplayGroup(int displayIndex, {required bool animate}) {
     final displayed = _displayEntries;
     if (displayIndex < 0 || displayIndex >= displayed.length) {
       return;
@@ -1795,6 +1986,7 @@ class _CashierHomePageState extends State<CashierHomePage>
       actions: _actions,
       selectedTabId: _selectedTabId,
       sessionPanelFraction: _sessionPanelFraction,
+      presets: _presets,
     );
     await showDialog<void>(
       context: context,
@@ -1916,6 +2108,7 @@ class _CashierHomePageState extends State<CashierHomePage>
       _actions = imported.actions
           .map((QuickAction action) => _normalizeActionTab(action))
           .toList();
+      _presets = imported.presets;
     });
     await _saveLayout();
 
@@ -1997,6 +2190,9 @@ class _CashierHomePageState extends State<CashierHomePage>
                 case _HeaderMenuAction.showSettings:
                   _showSettings();
                   break;
+                case _HeaderMenuAction.showPresets:
+                  _showPresets();
+                  break;
                 case _HeaderMenuAction.exportActions:
                   _showExportDialog();
                   break;
@@ -2034,6 +2230,10 @@ class _CashierHomePageState extends State<CashierHomePage>
                   PopupMenuItem<_HeaderMenuAction>(
                     value: _HeaderMenuAction.importActions,
                     child: Text('Importieren'),
+                  ),
+                  PopupMenuItem<_HeaderMenuAction>(
+                    value: _HeaderMenuAction.showPresets,
+                    child: Text('Presets'),
                   ),
                   PopupMenuDivider(),
                   PopupMenuItem<_HeaderMenuAction>(
@@ -2869,9 +3069,7 @@ class _ActionBoardTileBuilder {
     final span = math.min(_spanForSize(action.size), columns).toInt();
     final unitExtent = math.max(cellWidth, 86.0);
     final width = (cellWidth * span) + (gap * (span - 1));
-    final height = action.size == 3
-        ? (unitExtent * 2) + gap
-        : unitExtent;
+    final height = action.size == 3 ? (unitExtent * 2) + gap : unitExtent;
     final isDragging = draggingActionIndex == index;
 
     return SizedBox(
@@ -4106,6 +4304,7 @@ String exportQuickActionsJson({
   required List<QuickAction> actions,
   required String selectedTabId,
   required double sessionPanelFraction,
+  List<CashierPreset> presets = const <CashierPreset>[],
 }) {
   return const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
     'type': _exportRootKey,
@@ -4114,6 +4313,7 @@ String exportQuickActionsJson({
     'sessionPanelFraction': sessionPanelFraction,
     'tabs': tabs.map((QuickActionTab tab) => tab.toJson()).toList(),
     'actions': actions.map((QuickAction action) => action.toJson()).toList(),
+    'presets': presets.map((CashierPreset preset) => preset.toJson()).toList(),
   });
 }
 
@@ -4279,8 +4479,47 @@ class SessionEntry {
   }
 }
 
+class CashierPreset {
+  const CashierPreset({
+    required this.id,
+    required this.name,
+    required this.layout,
+  });
+
+  final String id;
+  final String name;
+  final CashierLayoutSnapshot layout;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'name': name,
+    'layout': <String, dynamic>{
+      'selectedTabId': layout.selectedTabId,
+      'sessionPanelFraction': layout.sessionPanelFraction,
+      'tabs': layout.tabs.map((QuickActionTab tab) => tab.toJson()).toList(),
+      'actions': layout.actions
+          .map((QuickAction action) => action.toJson())
+          .toList(),
+    },
+  };
+
+  factory CashierPreset.fromJson(Map<String, dynamic> json) {
+    return CashierPreset(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      layout: CashierLayoutSnapshot.fromJson(
+        Map<String, dynamic>.from(json['layout'] as Map),
+      ),
+    );
+  }
+}
+
 class _SessionDisplayEntry {
-  const _SessionDisplayEntry({required this.entry, required this.quantity, required this.totalCents});
+  const _SessionDisplayEntry({
+    required this.entry,
+    required this.quantity,
+    required this.totalCents,
+  });
 
   final SessionEntry entry;
   final int quantity;
@@ -4323,9 +4562,8 @@ class CashierBooking {
       createdAt: DateTime.parse(json['createdAt'] as String),
       entries: (json['entries'] as List<dynamic>)
           .map(
-            (dynamic item) => SessionEntry.fromJson(
-              Map<String, dynamic>.from(item as Map),
-            ),
+            (dynamic item) =>
+                SessionEntry.fromJson(Map<String, dynamic>.from(item as Map)),
           )
           .toList(growable: false),
     );
@@ -4368,9 +4606,8 @@ class CashierProject {
       createdAt: DateTime.parse(json['createdAt'] as String),
       bookings: (json['bookings'] as List<dynamic>? ?? <dynamic>[])
           .map(
-            (dynamic item) => CashierBooking.fromJson(
-              Map<String, dynamic>.from(item as Map),
-            ),
+            (dynamic item) =>
+                CashierBooking.fromJson(Map<String, dynamic>.from(item as Map)),
           )
           .toList(growable: true),
     );

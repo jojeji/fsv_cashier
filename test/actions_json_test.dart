@@ -28,6 +28,18 @@ void main() {
       actions: actions,
       selectedTabId: 'standard',
       sessionPanelFraction: 0.34,
+      presets: <CashierPreset>[
+        CashierPreset(
+          id: 'sommerfest',
+          name: 'Sommerfest',
+          layout: CashierLayoutSnapshot(
+            tabs: tabs,
+            actions: actions,
+            selectedTabId: 'standard',
+            sessionPanelFraction: 0.34,
+          ),
+        ),
+      ],
     );
     final imported = importQuickActionsJson(json);
 
@@ -41,5 +53,8 @@ void main() {
     expect(imported.actions.first.size, equals(2));
     expect(imported.actions.first.colorPreset, equals('blue'));
     expect(imported.actions.first.tabId, equals('standard'));
+    expect(imported.presets, hasLength(1));
+    expect(imported.presets.first.name, equals('Sommerfest'));
+    expect(imported.presets.first.layout.actions.first.id, equals('bier'));
   });
 }
