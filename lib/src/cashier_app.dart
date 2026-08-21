@@ -519,7 +519,7 @@ class _CashierHomePageState extends State<CashierHomePage>
     _actions = snapshot.actions
         .map((QuickAction action) => _normalizeActionTab(action))
         .toList();
-    _presets = snapshot.presets;
+    _presets = _withBuiltInPresets(snapshot.presets);
 
     if (projectsStored != null && projectsStored.isNotEmpty) {
       try {
@@ -670,6 +670,16 @@ class _CashierHomePageState extends State<CashierHomePage>
         ).toJson(),
       ),
     );
+  }
+
+  List<CashierPreset> _withBuiltInPresets(List<CashierPreset> presets) {
+    final merged = <CashierPreset>[...presets];
+    for (final builtIn in _builtInPresets()) {
+      if (!merged.any((CashierPreset preset) => preset.id == builtIn.id)) {
+        merged.add(builtIn);
+      }
+    }
+    return merged;
   }
 
   CashierProject? get _activeProject {
@@ -1336,7 +1346,7 @@ class _CashierHomePageState extends State<CashierHomePage>
     _clearDraftWithoutConfirmation();
     setState(() {
       _projects = <CashierProject>[];
-      _presets = <CashierPreset>[];
+      _presets = _builtInPresets();
       _activeProjectId = null;
       _tabs = <QuickActionTab>[_defaultTab()];
       _actions = _defaultActions();
@@ -2117,7 +2127,7 @@ class _CashierHomePageState extends State<CashierHomePage>
       _actions = imported.actions
           .map((QuickAction action) => _normalizeActionTab(action))
           .toList();
-      _presets = imported.presets;
+      _presets = _withBuiltInPresets(imported.presets);
     });
     await _saveLayout();
 
@@ -4779,6 +4789,125 @@ class CashierPreset {
       ),
     );
   }
+}
+
+List<CashierPreset> _builtInPresets() {
+  const tab = QuickActionTab(id: 'getraenke', label: 'Getränke');
+  final actions = <QuickAction>[
+    _builtInAction(
+      'koestritzer_pilsener',
+      'Köstritzer Pilsener (0,4l)',
+      400,
+      'amber',
+      983480,
+    ),
+    _builtInAction('radler', 'Radler (0,4l)', 400, 'amber', 983480),
+    _builtInAction(
+      'alkoholfreies_bier',
+      'Alkoholfreies Bier (Fl.)',
+      300,
+      'amber',
+      983480,
+    ),
+    _builtInAction(
+      'koestritzer_schwarzbier',
+      'Köstritzer Schwarzbier (Fl.)',
+      300,
+      'amber',
+      983480,
+    ),
+    _builtInAction('weissbier', 'Weißbier (Fl.)', 300, 'amber', 983480),
+    _builtInAction(
+      'softdrinks_04',
+      'Cola / Fanta / Sprite / Apfelschorle (0,4l)',
+      200,
+      'orange',
+      63594,
+    ),
+    _builtInAction(
+      'softdrinks_02',
+      'Cola / Fanta / Sprite / Apfelschorle (0,2l)',
+      100,
+      'orange',
+      63594,
+    ),
+    _builtInAction(
+      'mineralwasser_05',
+      'Mineralwasser (0,5l)',
+      100,
+      'cyan',
+      983988,
+    ),
+    _builtInAction(
+      'mineralwasser_02',
+      'Mineralwasser (0,2l)',
+      50,
+      'cyan',
+      983988,
+    ),
+    _builtInAction(
+      'wein_sekt_glas',
+      'Wein / Sekt (Glas)',
+      250,
+      'purple',
+      61928,
+    ),
+    _builtInAction(
+      'wein_sekt_flasche',
+      'Wein / Sekt (Flasche)',
+      1200,
+      'purple',
+      61928,
+    ),
+    _builtInAction(
+      'sekt_alkoholfrei',
+      'Sekt Alkoholfrei',
+      1200,
+      'purple',
+      61928,
+    ),
+    _builtInAction(
+      'gottesgruener_loeschwasser',
+      'Gottesgrüner Löschwasser (Fl.)',
+      150,
+      'rose',
+      61253,
+    ),
+  ];
+
+  return <CashierPreset>[
+    CashierPreset(
+      id: 'gottesgruener_dorffest_2026',
+      name: 'Gottesgrüner Dorffest 2026',
+      layout: CashierLayoutSnapshot(
+        tabs: <QuickActionTab>[tab],
+        actions: actions,
+        selectedTabId: tab.id,
+        sessionPanelFraction: 0.34,
+      ),
+    ),
+  ];
+}
+
+QuickAction _builtInAction(
+  String id,
+  String label,
+  int priceCents,
+  String colorPreset,
+  int iconCodePoint,
+) {
+  return QuickAction(
+    id: id,
+    label: label,
+    priceCents: priceCents,
+    isNegative: false,
+    size: 1,
+    colorPreset: colorPreset,
+    tabId: 'getraenke',
+    iconCodePoint: iconCodePoint,
+    iconFontFamily: 'MaterialIcons',
+    iconFontPackage: null,
+  );
 }
 
 class _SessionDisplayEntry {
